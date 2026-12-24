@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS requests(user INTEGER, channel INTEGER, PRIMARY KEY(u
 CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS texts(key TEXT PRIMARY KEY, value TEXT);
 """)
+db.execute("UPDATE media SET price=10 WHERE paid=1 AND kind='photo' AND price>10")
 
 def q(sql, *a):
     return db.execute(sql, a).fetchall()
@@ -146,11 +147,16 @@ async def gate(bot, u):
         return False
     return True
 
-async def greet(bot, uid):
+def main_kb(uid):
     l = lang(uid)
-    kb = ReplyKeyboardMarkup(resize_keyboard=True, is_persistent=True,
-        keyboard=[[KeyboardButton(text=GET[l])], [KeyboardButton(text=PAY[l])]])
-    await bot.send_message(uid, text(uid, "hello", (await bot.me()).username), reply_markup=kb)
+    rows = [[KeyboardButton(text=GET[l])], [KeyboardButton(text=PAY[l])]]
+    if is_admin(uid):
+        b = [KeyboardButton(text=v) for v in MENU.values()]
+        rows += [b[i:i + 2] for i in range(0, len(b), 2)]
+    return ReplyKeyboardMarkup(resize_keyboard=True, is_persistent=True, keyboard=rows)
+
+async def greet(bot, uid):
+    await bot.send_message(uid, text(uid, "hello", (await bot.me()).username), reply_markup=main_kb(uid))
 
 def pick(uid):
     r = one("""SELECT id,file_id,kind FROM media WHERE paid=0 AND id NOT IN
@@ -187,7 +193,7 @@ def video_price(sec):
 
 def save_media(m: Message, paid):
     if m.photo:
-        f, kind, price = m.photo[-1], "photo", random.choice((5, 10, 15))
+        f, kind, price = m.photo[-1], "photo", random.choice((5, 10))
     elif m.video and m.video.duration <= 180:
         f, kind, price = m.video, "video", video_price(m.video.duration)
     else:
@@ -303,8 +309,14 @@ PROMPTS = {"block": "Пришли ID пользователя",
 async def admin(m: Message, state: FSMContext):
     if is_admin(m.from_user.id):
         await state.clear()
-        await m.answer("Админ-панель. /cancel — отмена", reply_markup=IM(inline_keyboard=[
-            [IB(text=v, callback_data=f"a:{k}")] for k, v in MENU.items()]))
+        await m.answer("Кнопки админ-панели внизу. /cancel — отмена", reply_markup=main_kb(m.from_user.id))
+
+@router.message(F.text.in_(set(MENU.values())))
+async def menu_button(m: Message, state: FSMContext):
+    if is_admin(m.from_user.id):
+        await state.clear()
+        act = next(k for k, v in MENU.items() if v == m.text)
+        await run(act, "", m, state)
 
 @router.message(Command("cancel"))
 async def cancel(m: Message, state: FSMContext):
@@ -317,7 +329,10 @@ async def panel(c: CallbackQuery, state: FSMContext):
         return await c.answer()
     await c.answer()
     act, _, arg = c.data[2:].partition(":")
-    say = c.message.answer
+    await run(act, arg, c.message, state)
+
+async def run(act, arg, m, state):
+    say = m.answer
     if act == "profit":
         day = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
         out = []
