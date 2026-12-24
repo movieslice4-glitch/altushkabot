@@ -38,7 +38,7 @@ if os.getenv("RAILWAY_ENVIRONMENT") and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH
     errors.append("Не подключён Volume (Mount path /data)")
 if errors:
     raise SystemExit("ОШИБКА НАСТРОЙКИ:\n" + "\n".join(errors))
-VERSION = "7"
+VERSION = "8"
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Warsaw"))
 
 volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
@@ -187,7 +187,7 @@ async def send_free(bot, uid):
 async def send_paid(bot, uid):
     r = one("""SELECT id,file_id,kind,price FROM media WHERE paid=1
                AND id NOT IN (SELECT media FROM payments WHERE user=?)
-               ORDER BY id IN (SELECT media FROM seen WHERE user=?), random() LIMIT 1""", uid, uid)
+               AND id NOT IN (SELECT media FROM seen WHERE user=?) ORDER BY random() LIMIT 1""", uid, uid)
     if not r:
         return await bot.send_message(uid, text(uid, "empty"))
     mid, fid, kind, price = r
