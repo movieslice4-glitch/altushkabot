@@ -38,7 +38,7 @@ if os.getenv("RAILWAY_ENVIRONMENT") and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH
     errors.append("Не подключён Volume (Mount path /data)")
 if errors:
     raise SystemExit("ОШИБКА НАСТРОЙКИ:\n" + "\n".join(errors))
-VERSION = "9"
+VERSION = "10"
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Warsaw"))
 
 volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
@@ -207,11 +207,12 @@ def save_media(m: Message, paid):
         f, kind, price = m.video, "video", video_price(m.video.duration)
     else:
         return False
+    old = one("SELECT 1 FROM media WHERE uid=?", f.file_unique_id)
     # повторная пересылка обновляет раздел и цену
     q("INSERT INTO media(uid,file_id,kind,paid,price) VALUES(?,?,?,?,?) "
       "ON CONFLICT(uid) DO UPDATE SET paid=excluded.paid, price=excluded.price",
       f.file_unique_id, f.file_id, kind, int(paid), price if paid else 0)
-    return True
+    return "dup" if old else "new"
 
 async def tell_admins(bot, msg):
     for uid in OWNERS | {r[0] for r in q("SELECT id FROM admins")}:
@@ -229,7 +230,10 @@ async def from_channel(m: Message, bot: Bot):
         return
     paid = m.chat.id == PAID_CH
     name = "платный" if paid else "бесплатный"
-    if save_media(m, paid):
+    res = save_media(m, paid)
+    if res == "dup":
+        await tell_admins(bot, f"ℹ️ Этот файл уже есть в базе ({name} раздел). Кто его видел, повторно не получит")
+    elif res:
         n = one("SELECT count(*) FROM media WHERE paid=?", int(paid))[0]
         await tell_admins(bot, f"✅ Новый файл добавлен в {name} раздел. Всего там: {n}")
     else:
@@ -490,6 +494,12 @@ async def load_start(m: Message, state: FSMContext):
     await state.set_state(Load.paid if paid else Load.free)
     await m.answer(f"Пересылай фото и видео для {'ПЛАТНОГО' if paid else 'бесплатного'} раздела. "
                    "Можно сразу по 100. Когда закончишь, отправь /done")
+
+@router.message(Command("reset"))
+async def reset_seen(m: Message):
+    if is_admin(m.from_user.id):
+        q("DELETE FROM seen WHERE user=?", m.from_user.id)
+        await m.answer("Ваша история просмотров очищена. У других пользователей ничего не изменилось")
 
 @router.message(Command("done"))
 async def load_done(m: Message, state: FSMContext):
