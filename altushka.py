@@ -383,6 +383,7 @@ async def admin_input(m: Message, bot: Bot, state: FSMContext):
         elif act == "admin":
             q("INSERT OR IGNORE INTO admins VALUES(?)", int(parts[0]))
             await m.answer("Админ добавлен")
+            await push_admin_kb(bot, int(parts[0]))
         elif act == "add":
             cid = int(parts[0])
             if len(parts) == 1:
@@ -460,12 +461,20 @@ async def load_hint(m: Message):
     if is_admin(m.from_user.id):
         await m.answer("Чтобы добавить в базу, сначала отправь /add_free или /add_paid")
 
+async def push_admin_kb(bot, uid):
+    try:
+        await bot.send_message(uid, "⚙️ Админ-панель: кнопки под клавиатурой", reply_markup=main_kb(uid))
+    except Exception:
+        logging.warning("Не удалось отправить админ-кнопки %s: нажмите /start и проверьте ID", uid)
+
 async def main():
     logging.basicConfig(level=logging.INFO)
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher()
     dp.include_router(router)
     logging.info("ALTUSHKA BOT запущен: @%s", (await bot.me()).username)
+    for uid in OWNERS | {r[0] for r in q("SELECT id FROM admins")}:
+        await push_admin_kb(bot, uid)
     await dp.start_polling(bot)  # накопившиеся обновления не сбрасываются
 
 if __name__ == "__main__":
