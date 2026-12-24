@@ -38,6 +38,7 @@ if os.getenv("RAILWAY_ENVIRONMENT") and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH
     errors.append("Не подключён Volume (Mount path /data)")
 if errors:
     raise SystemExit("ОШИБКА НАСТРОЙКИ:\n" + "\n".join(errors))
+VERSION = "7"
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Warsaw"))
 
 volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
@@ -190,6 +191,7 @@ async def send_paid(bot, uid):
     if not r:
         return await bot.send_message(uid, text(uid, "empty"))
     mid, fid, kind, price = r
+    price = min(price, 50 if kind == "video" else 10)  # потолок цены при любой базе
     item = InputPaidMediaPhoto(media=fid) if kind == "photo" else InputPaidMediaVideo(media=fid)
     await bot.send_paid_media(uid, star_count=price, media=[item], payload=f"{mid}:{price}")
     q("INSERT OR IGNORE INTO seen VALUES(?,?)", uid, mid)
@@ -358,7 +360,7 @@ async def run(act, arg, m, state):
         t = int(time.time())
         count = lambda w, *a: one("SELECT count(*) FROM users WHERE " + w, *a)[0]
         m0, m1 = (one("SELECT count(*) FROM media WHERE paid=?", p)[0] for p in (0, 1))
-        await say(f"Всего: {count('1')}\nНовых за 24 ч: {count('joined>?', t - 86400)}\n"
+        await say(f"Версия кода: {VERSION}\nВсего: {count('1')}\nНовых за 24 ч: {count('joined>?', t - 86400)}\n"
                   f"За 7 дней: {count('joined>?', t - 604800)}\nЗаблокировано: {count('blocked=1')}\n"
                   f"Бесплатных файлов: {m0}\nПлатных: {m1}")
     elif act == "channels":
@@ -476,7 +478,7 @@ async def load_hint(m: Message):
 
 async def push_admin_kb(bot, uid):
     try:
-        await bot.send_message(uid, "⚙️ Админ-панель: кнопки под клавиатурой", reply_markup=main_kb(uid))
+        await bot.send_message(uid, f"⚙️ Бот обновлён, версия {VERSION}. Админ-кнопки под клавиатурой", reply_markup=main_kb(uid))
     except Exception:
         logging.warning("Не удалось отправить админ-кнопки %s: нажмите /start и проверьте ID", uid)
 
