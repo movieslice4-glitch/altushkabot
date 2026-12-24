@@ -149,7 +149,7 @@ async def gate(bot, u):
 async def greet(bot, uid):
     l = lang(uid)
     kb = ReplyKeyboardMarkup(resize_keyboard=True, is_persistent=True,
-        keyboard=[[KeyboardButton(text=GET[l]), KeyboardButton(text=PAY[l])]])
+        keyboard=[[KeyboardButton(text=GET[l])], [KeyboardButton(text=PAY[l])]])
     await bot.send_message(uid, text(uid, "hello", (await bot.me()).username), reply_markup=kb)
 
 def pick(uid):
@@ -413,13 +413,37 @@ async def backup(m: Message):
     if m.from_user.id in OWNERS:
         await m.answer_document(FSInputFile(os.path.join(volume or ".", "bot.db")))
 
-@router.message(F.forward_origin, F.photo | F.video)
-async def import_old(m: Message):
-    """Админ пересылает боту старые посты из каналов."""
-    chat = getattr(m.forward_origin, "chat", None)
-    if is_admin(m.from_user.id) and chat and chat.id in (FREE_CH, PAID_CH):
-        ok = save_media(m, chat.id == PAID_CH)
-        await m.reply("✅ В базе" if ok else "❌ Видео длиннее 3 минут")
+class Load(StatesGroup):
+    free = State()
+    paid = State()
+
+@router.message(Command("add_free", "add_paid"))
+async def load_start(m: Message, state: FSMContext):
+    if not is_admin(m.from_user.id):
+        return
+    paid = m.text.startswith("/add_paid")
+    await state.set_state(Load.paid if paid else Load.free)
+    await m.answer(f"Пересылай фото и видео для {'ПЛАТНОГО' if paid else 'бесплатного'} раздела. "
+                   "Можно сразу по 100. Когда закончишь, отправь /done")
+
+@router.message(Command("done"))
+async def load_done(m: Message, state: FSMContext):
+    if not is_admin(m.from_user.id):
+        return
+    await state.clear()
+    n = dict(q("SELECT paid,count(*) FROM media GROUP BY paid"))
+    await m.answer(f"Готово. В базе бесплатных: {n.get(0, 0)}, платных: {n.get(1, 0)}")
+
+@router.message(StateFilter(Load.free, Load.paid), F.photo | F.video)
+async def load_media(m: Message, state: FSMContext):
+    if is_admin(m.from_user.id):
+        if not save_media(m, await state.get_state() == Load.paid.state):
+            await m.reply("❌ Пропущено: видео длиннее 3 минут")
+
+@router.message(F.photo | F.video)
+async def load_hint(m: Message):
+    if is_admin(m.from_user.id):
+        await m.answer("Чтобы добавить в базу, сначала отправь /add_free или /add_paid")
 
 async def main():
     logging.basicConfig(level=logging.INFO)
