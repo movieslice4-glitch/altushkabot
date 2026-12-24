@@ -12,16 +12,35 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton 
     FSInputFile, InputMediaPhoto, InputMediaVideo, InputPaidMediaPhoto, InputPaidMediaVideo, KeyboardButton,
     Message, PaidMediaPurchased, ReplyKeyboardMarkup)
 
-TOKEN = os.environ["BOT_TOKEN"]
-OWNERS = {int(x) for x in os.environ["ADMIN_IDS"].split(",")}
-FREE_CH = int(os.environ["FREE_CHANNEL_ID"])
-PAID_CH = int(os.environ["PAID_CHANNEL_ID"])
-GROUP = int(os.getenv("ADMIN_GROUP_ID", "0"))
+def env(name):
+    return os.getenv(name, "").strip().strip("\"'").strip()
+
+errors = []
+
+def ids(name, required=True):
+    try:
+        res = [int(x) for x in env(name).split(",") if x.strip()]
+    except ValueError:
+        errors.append(f"{name}: нужны только цифры (и минус), сейчас там другое")
+        return [0]
+    if not res and required:
+        errors.append(f"{name}: переменная не задана")
+    return res or [0]
+
+TOKEN = env("BOT_TOKEN")
+if ":" not in TOKEN:
+    errors.append("BOT_TOKEN: не задан или скопирован не полностью")
+OWNERS = set(ids("ADMIN_IDS"))
+FREE_CH = ids("FREE_CHANNEL_ID")[0]
+PAID_CH = ids("PAID_CHANNEL_ID")[0]
+GROUP = ids("ADMIN_GROUP_ID", False)[0]
+if os.getenv("RAILWAY_ENVIRONMENT") and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH"):
+    errors.append("Не подключён Volume (Mount path /data)")
+if errors:
+    raise SystemExit("ОШИБКА НАСТРОЙКИ:\n" + "\n".join(errors))
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Warsaw"))
 
 volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
-if os.getenv("RAILWAY_ENVIRONMENT") and not volume:
-    raise SystemExit("Подключите Volume в Railway, иначе база сотрётся при обновлении!")
 db = sqlite3.connect(os.path.join(volume or ".", "bot.db"), isolation_level=None)
 # Новые таблицы добавляйте так же; старые не удаляйте — данные сохранятся
 db.executescript("""
