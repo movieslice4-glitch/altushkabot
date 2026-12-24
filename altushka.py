@@ -38,7 +38,7 @@ if os.getenv("RAILWAY_ENVIRONMENT") and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH
     errors.append("Не подключён Volume (Mount path /data)")
 if errors:
     raise SystemExit("ОШИБКА НАСТРОЙКИ:\n" + "\n".join(errors))
-VERSION = "8"
+VERSION = "9"
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Warsaw"))
 
 volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
@@ -213,9 +213,43 @@ def save_media(m: Message, paid):
       f.file_unique_id, f.file_id, kind, int(paid), price if paid else 0)
     return True
 
-@router.channel_post(F.chat.id.in_({FREE_CH, PAID_CH}))
-async def from_channel(m: Message):
-    save_media(m, m.chat.id == PAID_CH)
+async def tell_admins(bot, msg):
+    for uid in OWNERS | {r[0] for r in q("SELECT id FROM admins")}:
+        try:
+            await bot.send_message(uid, msg)
+        except Exception:
+            logging.warning("Не удалось написать админу %s", uid)
+
+@router.channel_post(F.photo | F.video | F.animation | F.document)
+async def from_channel(m: Message, bot: Bot):
+    if m.chat.id not in (FREE_CH, PAID_CH):
+        if not one("SELECT 1 FROM channels WHERE id=?", m.chat.id):
+            await tell_admins(bot, f"⚠️ Пост не добавлен. Канал «{html.escape(m.chat.title or '')}» имеет ID "
+                f"<code>{m.chat.id}</code>, а в Railway указаны FREE_CHANNEL_ID={FREE_CH}, PAID_CHANNEL_ID={PAID_CH}")
+        return
+    paid = m.chat.id == PAID_CH
+    name = "платный" if paid else "бесплатный"
+    if save_media(m, paid):
+        n = one("SELECT count(*) FROM media WHERE paid=?", int(paid))[0]
+        await tell_admins(bot, f"✅ Новый файл добавлен в {name} раздел. Всего там: {n}")
+    else:
+        await tell_admins(bot, f"❌ Файл из канала ({name}) не добавлен: нужно обычное фото или видео "
+            "до 3 минут. Файлы, GIF и видео без звука, ставшее GIF, не подходят")
+
+async def check_channels(bot):
+    me = (await bot.me()).id
+    lines = []
+    for name, cid in (("Бесплатный", FREE_CH), ("Платный", PAID_CH)):
+        try:
+            chat = await bot.get_chat(cid)
+            status = (await bot.get_chat_member(cid, me)).status
+            ok = "✅ бот админ" if status == "administrator" else "❌ бот НЕ админ"
+            lines.append(f"{name}: «{html.escape(chat.title or '')}» — {ok}")
+        except Exception:
+            lines.append(f"{name}: ❌ канал {cid} не найден, проверьте ID и добавьте бота админом")
+    if FREE_CH == PAID_CH:
+        lines.append("❌ У обоих разделов один и тот же ID канала")
+    await tell_admins(bot, "\n".join(lines))
 
 @router.chat_join_request()
 async def join_request(r: ChatJoinRequest):
@@ -490,6 +524,7 @@ async def main():
     logging.info("ALTUSHKA BOT запущен: @%s", (await bot.me()).username)
     for uid in OWNERS | {r[0] for r in q("SELECT id FROM admins")}:
         await push_admin_kb(bot, uid)
+    await check_channels(bot)
     await dp.start_polling(bot)  # накопившиеся обновления не сбрасываются
 
 if __name__ == "__main__":
