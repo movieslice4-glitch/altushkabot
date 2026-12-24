@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS texts(key TEXT PRIMARY KEY, value TEXT);
 """)
 db.execute("UPDATE media SET price=10 WHERE paid=1 AND kind='photo' AND price>10")
+if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+    # разовое снижение цен уже загруженных видео
+    db.execute("""UPDATE media SET price=CASE price WHEN 25 THEN 15 WHEN 35 THEN 20 WHEN 40 THEN 25
+        WHEN 45 THEN 30 WHEN 50 THEN 35 WHEN 70 THEN 45 WHEN 75 THEN 50 ELSE price END
+        WHERE paid=1 AND kind='video'""")
+    db.execute("PRAGMA user_version=1")
 
 def q(sql, *a):
     return db.execute(sql, a).fetchall()
@@ -189,7 +195,8 @@ async def send_paid(bot, uid):
     q("INSERT OR IGNORE INTO seen VALUES(?,?)", uid, mid)
 
 def video_price(sec):
-    return next((p for p in (25, 35, 40, 45, 50, 70) if sec <= p), 75)
+    tiers = ((30, 15), (60, 20), (90, 30), (120, 35), (150, 45))
+    return next((p for limit, p in tiers if sec <= limit), 50)
 
 def save_media(m: Message, paid):
     if m.photo:
@@ -198,7 +205,9 @@ def save_media(m: Message, paid):
         f, kind, price = m.video, "video", video_price(m.video.duration)
     else:
         return False
-    q("INSERT OR IGNORE INTO media(uid,file_id,kind,paid,price) VALUES(?,?,?,?,?)",
+    # повторная пересылка обновляет раздел и цену
+    q("INSERT INTO media(uid,file_id,kind,paid,price) VALUES(?,?,?,?,?) "
+      "ON CONFLICT(uid) DO UPDATE SET paid=excluded.paid, price=excluded.price",
       f.file_unique_id, f.file_id, kind, int(paid), price if paid else 0)
     return True
 
@@ -323,6 +332,10 @@ async def cancel(m: Message, state: FSMContext):
     await state.clear()
     await m.answer("Отменено")
 
+TEXT_NAMES = {"hello": "Приветствие", "sub": "Просьба подписаться", "nosub": "Нет подписки",
+    "caption": "Подпись под фото", "empty": "Всё просмотрено", "paysupport": "Помощь с оплатой"}
+LANG_NAMES = {"ru": "рус", "en": "англ"}
+
 @router.callback_query(F.data.startswith("a:"))
 async def panel(c: CallbackQuery, state: FSMContext):
     if not is_admin(c.from_user.id):
@@ -354,7 +367,7 @@ async def run(act, arg, m, state):
             [IB(text="➕ Добавить / удалить", callback_data="a:add")]]))
     elif act == "texts":
         await say("Какой текст изменить?", reply_markup=IM(inline_keyboard=[
-            [IB(text=f"{k} ({l})", callback_data=f"a:t:{l}_{k}") for l in TEXTS] for k in TEXTS["ru"]]))
+            [IB(text=f"{TEXT_NAMES[k]} ({LANG_NAMES[l]})", callback_data=f"a:t:{l}_{k}") for l in TEXTS] for k in TEXTS["ru"]]))
     elif act == "t":
         await state.set_state(A.wait)
         await state.update_data(act="t", key=arg)
